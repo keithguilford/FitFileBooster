@@ -1,100 +1,174 @@
-# cinch_win.py
+# FIT Segment Boost
 
-A Cinch Audio Recorder-style tool for Windows. It records whatever your computer is playing, splits it into one MP3 per song, and tags each file with title, artist, album and cover art. The Linux version is `cinch_linux.py`.
+A Python command-line tool that edits a Garmin `.fit` file. It lets you pick a segment of a ride (by seconds from the start of the file), speed it up, raise the speed / power / heart rate values inside it, and optionally move the whole ride to a new date and start time. The result is saved as a new `.fit` file. Your original file is never modified.
 
-## How it works
+> **Note:** This script has not been tested against every kind of FIT file. If something breaks, keep the full traceback and the command you ran so the problem can be diagnosed.
 
-- **Audio capture:** WASAPI loopback (via PyAudioWPatch) records the output of your speakers or headphones. You don't need "Stereo Mix" or a virtual cable.
-- **Song detection:** Windows' System Media Transport Controls (the "now playing" info behind the volume flyout) report the current title, artist, album, art and length. Spotify, most browsers, VLC and similar players use it.
-- **Output:** each song is encoded to MP3 with ffmpeg, tagged with mutagen, and saved as `Artist - Title.mp3`.
-- **Cleanup:** partial songs (skipped, paused, or already underway when you started), ads and clips under 30 seconds are discarded.
+---
+
+## What it does
+
+1. **Selects a segment** between a start and end time, in total seconds from the first record in the file (for example, 610 to 650).
+2. **Shortens the segment** so the same ground is covered faster. The new segment length is `old length / (1 + speed%)`, rounded to whole seconds.
+   - Example: a 1500 s segment with `--speed 5` becomes 1429 s.
+3. **Boosts values inside the segment:**
+   - Speed is multiplied by `1 + speed%`
+   - Power is multiplied by `1 + power%`
+   - Heart rate is multiplied by `1 + hr%`
+4. **Closes the gap.** Everything after the segment moves earlier by exactly the number of seconds removed, so there is no hole in the ride. Lap, session and event timestamps are adjusted to match.
+5. **Optionally changes the date and start time** of the whole ride, keeping its length and shape.
+6. **Writes a new file** with a name you choose.
+
+Time before the segment is left exactly as it was, and the ride keeps its original starting time (unless you use `--date` / `--time`).
+
+---
 
 ## Requirements
 
-- Windows 10 or 11
-- Python 3.9 to 3.12 (recommended; see Troubleshooting for newer versions)
-- ffmpeg on your PATH
+- Ubuntu (or any Linux/macOS/Windows with Python 3.9+)
+- Python 3 with the `fit-tool` package
 
-## Setup
+### Setup
 
-1. **Install Python** from [python.org](https://www.python.org/downloads/). Tick "Add Python to PATH" in the installer.
-2. **Install ffmpeg.** In a terminal:
-   ```
-   winget install Gyan.FFmpeg
-   ```
-   Then close and reopen the terminal. Check it worked with `ffmpeg -version`.
-3. **Install the Python packages:**
-   ```
-   pip install PyAudioWPatch winsdk mutagen
-   ```
-4. Put `cinch_win.py` in a folder and open a terminal there.
+```bash
+cd ~/Documents/FitFileTesting
+python3 -m venv venv
+source venv/bin/activate
+pip install fit-tool
+```
+
+If `python3 -m venv venv` fails, install the venv package first:
+
+```bash
+sudo apt install python3-venv
+```
+
+**Every new terminal window** needs this line before you run the script:
+
+```bash
+source venv/bin/activate
+```
+
+Your prompt should start with `(venv)` when the environment is active. If you see `ModuleNotFoundError: No module named 'fit_tool'`, the environment is not active or the install step was skipped.
+
+You can also skip activation by calling the venv's Python directly:
+
+```bash
+~/Documents/FitFileTesting/venv/bin/python fit_file_speed_boost.py ...
+```
+
+---
 
 ## Usage
 
-Start the script, then start your playlist from the beginning of a song:
-
-```
-python cinch_win.py
+```bash
+python3 fit_file_speed_boost.py INPUT.fit OUTPUT.fit --start S --end E [options]
 ```
 
-Press **Ctrl+C** to stop. Files are saved to `C:\Users\<you>\Music\Recordings` by default.
+| Argument | Required | Description |
+|---|---|---|
+| `INPUT.fit` | yes | The original file. Only read, never changed. |
+| `OUTPUT.fit` | yes | Name of the new file. An existing file with this name is overwritten without warning. |
+| `--start` | yes | Segment start, in seconds from the start of the file. |
+| `--end` | yes | Segment end, in seconds from the start of the file. |
+| `--speed` | no | Percent speed increase. Default 0. |
+| `--power` | no | Percent power increase. Default 0. |
+| `--hr` | no | Percent heart rate increase. Default 0. |
+| `--date` | no | New ride date as `YYYYMMDD`, for example `20261128`. |
+| `--time` | no | New ride start time as `HH:MM` (24-hour), for example `07:30`. |
+| `--tz` | no | Time zone used for `--date` / `--time`, for example `America/New_York`. Default is your computer's time zone. |
 
-### Options
+Only `--start` and `--end` are required. Leave out any option you do not need.
 
-| Option | What it does |
-|---|---|
-| `-o, --output FOLDER` | Where to save files |
-| `-p, --player NAME` | Only follow one app, e.g. `spotify`, `chrome`, `vlc` |
-| `-d, --device NAME` | Record from a specific loopback device (part of its name) |
-| `--min-seconds N` | Discard clips shorter than N seconds (default 30) |
-| `--keep-partial` | Also keep incomplete songs |
-| `--delay SECONDS` | Audio held back to absorb detection lag (default 0.8) |
-| `--list-devices` | Show available loopback devices and exit |
-| `--list-players` | Show apps reporting media info and exit |
+---
 
-Examples:
+## Examples
 
+**Speed, power and heart rate in one segment**
+
+```bash
+python3 fit_file_speed_boost.py ride.fit ride_boosted.fit --start 610 --end 650 --speed 5 --power 14 --hr 8
 ```
-python cinch_win.py -p spotify -o "D:\Music\Rips"
-python cinch_win.py --list-players
-python cinch_win.py -d "Headphones"
+
+**Power only** (segment length and everything after it stay the same)
+
+```bash
+python3 fit_file_speed_boost.py ride.fit ride_boosted.fit --start 610 --end 650 --power 14
 ```
 
-## Tips
+**Everything, including a new date and start time**
 
-- **Use `-p`** when more than one app plays media. Otherwise Windows picks whichever one it considers current, and other apps' track changes can split your recording.
-- **Don't change the volume in Windows or play other sounds** (notifications, videos) while recording. Loopback captures everything the output device plays. The player's own volume slider is safe if you leave it fixed.
-- **Mute isn't safe.** Windows' master volume or mute affects what loopback captures on some devices, so leave them alone.
-- **Start from the beginning of a song.** The song in progress when you launch the script is discarded unless you use `--keep-partial`.
-- **Run it in real time.** Recording takes as long as the music does.
+```bash
+python3 fit_file_speed_boost.py FTP_Test.fit my_new_ride.fit --start 1140 --end 2640 --speed 5 --power 5 --date 20261128 --time 07:30
+```
+
+**Only change the date** (time of day stays the same)
+
+```bash
+python3 fit_file_speed_boost.py ride.fit ride_moved.fit --start 0 --end 10 --date 20261128
+```
+
+---
+
+## How the options behave
+
+- **Time zero** is the timestamp of the first record in the file.
+- **`--speed 0` (the default)** leaves the segment length unchanged and leaves speed values unchanged. To change speed you must pass `--speed`.
+- **`--power` and `--hr`** are applied independently of `--speed`. They are rounded to whole numbers. Power is capped at 65534 W and heart rate at 254 bpm.
+- **Resampling:** Garmin files record once per second and FIT timestamps are whole seconds. The segment is resampled onto a 1-second grid. Latitude, longitude, altitude, distance and speed are interpolated between the original points. Other fields (cadence, temperature, and so on) are copied from the nearest earlier sample.
+- **Distance** inside the segment is interpolated but not multiplied, because you cover the same ground in less time.
+- **`--date` / `--time`:** either can be used alone. With `--time`, the starting second is set to `:00`. All timestamps in the file move by the same amount.
+- **Time zone:** FIT files store UTC. Your `--date` and `--time` are read in your computer's local time zone unless you pass `--tz`.
+- **Validation:** an invalid date (such as `20261345`), an invalid time (such as `25:00`), or a segment outside the ride stops the script with a message.
+
+---
+
+## Limitations
+
+- **Summary fields are not recalculated.** Average and max speed, power and heart rate, normalized power, calories, and similar session/lap totals keep their original values. Garmin Connect, Strava and similar sites usually recompute these from the records on upload, but some tools show the stale numbers.
+- **Files without a speed field.** Some indoor/trainer files (FTP tests, for example) have no speed values at all. The script cannot boost a value that is not there. Check with the snippet below.
+- **Pauses.** Interpolation is skipped across gaps longer than 5 seconds. Avoid choosing a segment that spans a pause.
+- **Developer fields** (for example from Stryd or other sensors) may not survive the round trip.
+- **`local_timestamp` and daylight saving.** If the new date is across a daylight-saving change from the original, the activity's local clock time can be off by an hour. If a site shows the wrong local time after upload, the field may need adjusting.
+- **Overwrites silently.** Choose a new output name if you want to keep a previous result.
+
+---
 
 ## Troubleshooting
 
-**`ffmpeg not found on PATH`**
-Reopen the terminal after installing ffmpeg. Check with `ffmpeg -version`.
+**`ModuleNotFoundError: No module named 'fit_tool'`**
+Activate the virtual environment (`source venv/bin/activate`) and run `pip install fit-tool`.
 
-**`winsdk` won't install (usually on Python 3.13 or newer)**
-Either use Python 3.12 or older, or install the maintained replacement, which the script also supports:
+**`error: externally-managed-environment`**
+Do not run `pip install` outside a venv on recent Ubuntu. Create and activate a venv first.
+
+**Speed did not change in the segment**
+- Confirm you passed `--speed`. It defaults to 0.
+- Check whether the original file has speed values at all, using the snippet below.
+
+**Heart rate changed when you did not expect it to**
+Heart rate is only multiplied when `--hr` is passed. Check the command you actually ran.
+
+**Wrong local time after uploading**
+See the `local_timestamp` note under Limitations, and use `--tz` to set the zone you intended.
+
+### Inspecting a file
+
+Save this as `check.py` and run `python3 check.py FILE.fit` on both the original and the new file to compare values at specific seconds:
+
+```python
+from fit_tool.fit_file import FitFile
+from fit_tool.profile.messages.record_message import RecordMessage
+import sys
+
+fit = FitFile.from_file(sys.argv[1])
+recs = [r.message for r in fit.records if isinstance(r.message, RecordMessage)]
+t0 = recs[0].timestamp
+for m in recs:
+    t = (m.timestamp - t0) / 1000
+    if t in (1130, 1150, 1200, 2000, 2630, 2650):
+        print(t, "speed:", m.speed, "enh_speed:", m.enhanced_speed,
+              "power:", m.power, "hr:", m.heart_rate, "dist:", m.distance)
 ```
-pip install winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams
-```
 
-**Nothing happens, or "Waiting for music..." never changes**
-Run `python cinch_win.py --list-players` while music is playing. If your app isn't listed, it doesn't report track info to Windows, and the script can't split or tag its songs. Spotify's desktop app does. Some web players only report when their tab is playing in Chrome or Edge.
-
-**Wrong device recorded, or silent files**
-Run `--list-devices`, then pass part of the right name with `-d`. The default is your Windows default output.
-
-**Songs start or end slightly clipped**
-Increase `--delay` (try 1.2). A longer delay absorbs more lag in track-change detection.
-
-**Wrong or missing tags and no cover art**
-Tags come straight from the player. Browser players often report poor metadata, and art sometimes arrives late or not at all. Files without art are still saved and tagged. You can fix tags afterwards with [MusicBrainz Picard](https://picard.musicbrainz.org/).
-
-**Every song is skipped as "incomplete"**
-Some players report the wrong length. Try `--keep-partial`, or check that the first song was not skipped or paused.
-
-## Notes
-
-- This port was written without access to a Windows machine, so it's untested there. If something fails, send the error message and the output of `--list-players` and `--list-devices`.
-- Record only what you have the right to record. Check the terms of your streaming service.
+Change the list of times to match the area you care about. If `speed` and `enh_speed` print as `None` in the original, the file has no speed data to boost.
