@@ -2,7 +2,6 @@
 
 A Python command-line tool that edits a Garmin `.fit` file. It lets you pick a segment of a ride (by seconds from the start of the file), speed it up, raise the speed / power / heart rate values inside it, and optionally move the whole ride to a new date and start time. The result is saved as a new `.fit` file. Your original file is never modified.
 
-> **Note:** This script has not been tested against every kind of FIT file. If something breaks, keep the full traceback and the command you ran so the problem can be diagnosed.
 
 ---
 
